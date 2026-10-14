@@ -99,11 +99,11 @@ public final class AttendanceAPIService {
             return try await executeGet(studentId: cleanId, password: cleanPassword)
         case .auto:
             do {
-                return try await executePost(studentId: cleanId, password: cleanPassword)
+                return try await executeGet(studentId: cleanId, password: cleanPassword)
             } catch let error as APIError {
-                // If POST was rejected by server policy or method not allowed, fallback to GET
-                if case .serverError(let code, _) = error, code == 403 || code == 405 || code == 404 {
-                    return try await executeGet(studentId: cleanId, password: cleanPassword)
+                // If GET was rejected by server with 405, fallback to POST
+                if case .serverError(let code, _) = error, code == 405 {
+                    return try await executePost(studentId: cleanId, password: cleanPassword)
                 }
                 throw error
             }

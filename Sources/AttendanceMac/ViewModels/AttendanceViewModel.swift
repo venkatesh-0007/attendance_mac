@@ -299,26 +299,47 @@ public final class AttendanceViewModel: ObservableObject {
         errorMessage = nil
     }
     
+    private var currentRefreshTaskId: UUID? = nil
+    
     // MARK: - Data Refresh
     
     public func refresh() async {
         guard let account = currentAccount else { return }
         
+        // Prevent duplicate concurrent requests for the exact same student
+        if isRefreshing && currentRefreshTaskId != nil {
+            return
+        }
+        
+        let taskId = UUID()
+        currentRefreshTaskId = taskId
+        let targetStudentId = account.studentId
+        
         // Retrieve password securely from in-memory cache or Keychain
-        guard let password = keychain.getPassword(for: account.studentId) else {
+        guard let password = keychain.getPassword(for: targetStudentId) else {
             errorMessage = "Keychain is unlocking. Please try refreshing again in a moment."
-            // NOTE: Never markAuthError here; a sleep/wake lock or transient daemon state is not invalid credentials!
             return
         }
         
         isRefreshing = true
         errorMessage = nil
         
+        defer {
+            if currentRefreshTaskId == taskId {
+                isRefreshing = false
+            }
+        }
+        
         do {
             let response = try await api.fetchAttendance(
-                studentId: account.studentId,
+                studentId: targetStudentId,
                 password: password
             )
+            
+            // Discard response if account switched while fetch was in progress
+            guard currentRefreshTaskId == taskId, currentAccount?.studentId == targetStudentId else {
+                return
+            }
             
             let name = response.studentName ?? response.rollNumber
             var updatedAccount = account
@@ -327,46 +348,47 @@ public final class AttendanceViewModel: ObservableObject {
             updatedAccount.authError = nil
             
             storage.addOrUpdateAccount(updatedAccount)
-            storage.saveAttendanceCache(for: account.studentId, response: response)
+            storage.saveAttendanceCache(for: targetStudentId, response: response)
             
             self.attendance = response
             self.currentAccount = updatedAccount
             self.savedAccounts = storage.getSavedAccounts()
             self.lastUpdated = Date()
-            self.isRefreshing = false
             
             checkThresholdAlert(response.overallPercentage)
         } catch let err as APIError {
-            isRefreshing = false
+            guard currentRefreshTaskId == taskId, currentAccount?.studentId == targetStudentId else { return }
             errorMessage = err.localizedDescription
             if err.isAuthFailure {
                 markAuthError(on: account, message: err.localizedDescription)
             }
         } catch {
-            isRefreshing = false
+            guard currentRefreshTaskId == taskId, currentAccount?.studentId == targetStudentId else { return }
             errorMessage = error.localizedDescription
         }
     }
     
     private func refreshSilently() async {
         guard let account = currentAccount else { return }
-        guard let password = keychain.getPassword(for: account.studentId) else {
-            // Keychain busy during wake/background cycle; do not disrupt account or mark error
+        let targetStudentId = account.studentId
+        guard let password = keychain.getPassword(for: targetStudentId) else {
             return
         }
         
         do {
             let response = try await api.fetchAttendance(
-                studentId: account.studentId,
+                studentId: targetStudentId,
                 password: password
             )
+            
+            guard currentAccount?.studentId == targetStudentId else { return }
             
             var updated = account
             updated.studentName = response.studentName ?? response.rollNumber
             updated.lastUpdated = Date()
             updated.authError = nil
             storage.addOrUpdateAccount(updated)
-            storage.saveAttendanceCache(for: account.studentId, response: response)
+            storage.saveAttendanceCache(for: targetStudentId, response: response)
             
             self.currentAccount = updated
             self.attendance = response
