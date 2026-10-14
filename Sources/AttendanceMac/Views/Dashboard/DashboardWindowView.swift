@@ -193,20 +193,53 @@ public struct DashboardWindowView: View {
     
     @ViewBuilder
     private var detailView: some View {
-        switch viewModel.activeTab {
-        case .overview:
-            OverviewTabView(viewModel: viewModel)
-        case .subjects:
-            SubjectsTabView(viewModel: viewModel)
-        case .timetable:
-            TimetableTabView(viewModel: viewModel)
-        case .grid:
-            AttendanceGridTabView(viewModel: viewModel)
-        case .simulator:
-            BunkSimulatorTabView(viewModel: viewModel)
-        case .settings:
-            SettingsTabView(viewModel: viewModel)
+        ZStack {
+            switch viewModel.activeTab {
+            case .overview:
+                OverviewTabView(viewModel: viewModel)
+                    .id("tab_overview")
+                    .transition(.asymmetric(
+                        insertion: .opacity.combined(with: .scale(scale: 0.985)),
+                        removal: .opacity
+                    ))
+            case .subjects:
+                SubjectsTabView(viewModel: viewModel)
+                    .id("tab_subjects")
+                    .transition(.asymmetric(
+                        insertion: .opacity.combined(with: .scale(scale: 0.985)),
+                        removal: .opacity
+                    ))
+            case .timetable:
+                TimetableTabView(viewModel: viewModel)
+                    .id("tab_timetable")
+                    .transition(.asymmetric(
+                        insertion: .opacity.combined(with: .scale(scale: 0.985)),
+                        removal: .opacity
+                    ))
+            case .grid:
+                AttendanceGridTabView(viewModel: viewModel)
+                    .id("tab_grid")
+                    .transition(.asymmetric(
+                        insertion: .opacity.combined(with: .scale(scale: 0.985)),
+                        removal: .opacity
+                    ))
+            case .simulator:
+                BunkSimulatorTabView(viewModel: viewModel)
+                    .id("tab_simulator")
+                    .transition(.asymmetric(
+                        insertion: .opacity.combined(with: .scale(scale: 0.985)),
+                        removal: .opacity
+                    ))
+            case .settings:
+                SettingsTabView(viewModel: viewModel)
+                    .id("tab_settings")
+                    .transition(.asymmetric(
+                        insertion: .opacity.combined(with: .scale(scale: 0.985)),
+                        removal: .opacity
+                    ))
+            }
         }
+        .animation(.spring(response: 0.32, dampingFraction: 0.82), value: viewModel.activeTab)
     }
     
     // MARK: - Toolbar Content
