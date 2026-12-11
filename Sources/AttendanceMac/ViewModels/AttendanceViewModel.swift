@@ -37,6 +37,7 @@ public final class AttendanceViewModel: ObservableObject {
     
     @Published public var currentAccount: UserAccount?
     @Published public var savedAccounts: [UserAccount] = []
+    @Published public private(set) var accountPercentages: [String: Double] = [:]
     
     @Published public var targetThreshold: Double = 75.0
     @Published public var refreshIntervalMinutes: Int = 180
@@ -123,6 +124,7 @@ public final class AttendanceViewModel: ObservableObject {
         }
         
         let currentId = storage.currentStudentId ?? accounts.first?.studentId
+        reloadAccountPercentages()
         
         if let id = currentId, let account = accounts.first(where: { $0.studentId == id }) {
             currentAccount = account
@@ -164,6 +166,7 @@ public final class AttendanceViewModel: ObservableObject {
             self.attendance = cached
             self.lastUpdated = storage.getLastUpdated(for: currentId)
         }
+        reloadAccountPercentages()
     }
     
     // MARK: - Authentication
@@ -201,6 +204,7 @@ public final class AttendanceViewModel: ObservableObject {
             self.attendance = response
             self.currentAccount = account
             self.savedAccounts = storage.getSavedAccounts()
+            self.accountPercentages[cleanId] = response.overallPercentage
             self.lastUpdated = Date()
             self.isLoggedIn = true
             self.isLoading = false
@@ -261,6 +265,7 @@ public final class AttendanceViewModel: ObservableObject {
             
             savedAccounts = storage.getSavedAccounts()
             storage.saveAttendanceCache(for: cleanId, response: response)
+            accountPercentages[cleanId] = response.overallPercentage
             
             isReauthenticating = false
             showingReauthSheet = false
@@ -289,6 +294,7 @@ public final class AttendanceViewModel: ObservableObject {
         if let id = currentAccount?.studentId {
             storage.clearCache(for: id)
             keychain.deletePassword(for: id)
+            accountPercentages.removeValue(forKey: id)
         }
         storage.currentStudentId = nil
         
@@ -353,6 +359,7 @@ public final class AttendanceViewModel: ObservableObject {
             self.attendance = response
             self.currentAccount = updatedAccount
             self.savedAccounts = storage.getSavedAccounts()
+            self.accountPercentages[targetStudentId] = response.overallPercentage
             self.lastUpdated = Date()
             
             checkThresholdAlert(response.overallPercentage)
@@ -394,6 +401,7 @@ public final class AttendanceViewModel: ObservableObject {
             self.attendance = response
             self.lastUpdated = Date()
             self.savedAccounts = storage.getSavedAccounts()
+            self.accountPercentages[targetStudentId] = response.overallPercentage
             checkThresholdAlert(response.overallPercentage)
         } catch let err as APIError {
             if err.isAuthFailure {
@@ -402,6 +410,105 @@ public final class AttendanceViewModel: ObservableObject {
         } catch {
             // Network failure during background poll is quiet
         }
+    }
+    
+    /// Refreshes attendance records concurrently for all saved student accounts.
+    public func refreshAll() async {
+        let accounts = savedAccounts
+        guard !accounts.isEmpty else { return }
+        
+        if isRefreshing && currentRefreshTaskId != nil {
+            return
+        }
+        
+        let taskId = UUID()
+        currentRefreshTaskId = taskId
+        isRefreshing = true
+        errorMessage = nil
+        
+        defer {
+            if currentRefreshTaskId == taskId {
+                isRefreshing = false
+            }
+        }
+        
+        var credentials: [(studentId: String, password: String?)] = []
+        for account in accounts {
+            credentials.append((account.studentId, keychain.getPassword(for: account.studentId)))
+        }
+        
+        await withTaskGroup(of: (String, Result<AttendanceResponse, Error>).self) { group in
+            for item in credentials {
+                let studentId = item.studentId
+                let password = item.password
+                group.addTask { [api] in
+                    guard let password = password else {
+                        return (studentId, .failure(APIError.unknown("Keychain is unlocking. Please try refreshing again in a moment.")))
+                    }
+                    do {
+                        let response = try await api.fetchAttendance(studentId: studentId, password: password)
+                        return (studentId, .success(response))
+                    } catch {
+                        return (studentId, .failure(error))
+                    }
+                }
+            }
+            
+            for await (studentId, result) in group {
+                guard let account = accounts.first(where: { $0.studentId == studentId }) else { continue }
+                
+                switch result {
+                case .success(let response):
+                    let now = Date()
+                    var updatedAccount = account
+                    updatedAccount.studentName = response.studentName ?? response.rollNumber
+                    updatedAccount.lastUpdated = now
+                    updatedAccount.authError = nil
+                    
+                    storage.addOrUpdateAccount(updatedAccount)
+                    storage.saveAttendanceCache(for: studentId, response: response)
+                    accountPercentages[studentId] = response.overallPercentage
+                    
+                    if currentAccount?.studentId == studentId {
+                        self.attendance = response
+                        self.currentAccount = updatedAccount
+                        self.lastUpdated = now
+                        checkThresholdAlert(response.overallPercentage)
+                    }
+                case .failure(let error):
+                    if let apiErr = error as? APIError {
+                        if apiErr.isAuthFailure {
+                            markAuthError(on: account, message: apiErr.localizedDescription)
+                        }
+                        if currentAccount?.studentId == studentId {
+                            self.errorMessage = apiErr.localizedDescription
+                        }
+                    } else if currentAccount?.studentId == studentId {
+                        self.errorMessage = error.localizedDescription
+                    }
+                }
+            }
+        }
+        
+        self.savedAccounts = storage.getSavedAccounts()
+        reloadAccountPercentages()
+    }
+    
+    public func attendancePercentage(for studentId: String) -> Double? {
+        if currentAccount?.studentId == studentId, let currentAttendance = attendance {
+            return currentAttendance.overallPercentage
+        }
+        return accountPercentages[studentId]
+    }
+    
+    private func reloadAccountPercentages() {
+        var updated: [String: Double] = [:]
+        for account in storage.getSavedAccounts() {
+            if let cached = storage.getCachedAttendance(for: account.studentId) {
+                updated[account.studentId] = cached.overallPercentage
+            }
+        }
+        accountPercentages = updated
     }
     
     private func markAuthError(on account: UserAccount, message: String) {
@@ -436,6 +543,7 @@ public final class AttendanceViewModel: ObservableObject {
     public func removeAccount(studentId: String) {
         keychain.deletePassword(for: studentId)
         storage.removeAccount(studentId: studentId)
+        accountPercentages.removeValue(forKey: studentId)
         savedAccounts = storage.getSavedAccounts()
         
         if currentAccount?.studentId == studentId {

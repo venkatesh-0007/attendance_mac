@@ -14,6 +14,22 @@ if [ -d "/Applications/Xcode.app" ]; then
       -configuration Debug \
       -derivedDataPath .build/xcode \
       build -quiet
+elif command -v swift >/dev/null 2>&1; then
+    echo "🔨 Building Attendance for macOS using SwiftPM..."
+    if [ -d "/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk" ]; then
+        export SDKROOT="/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk"
+    fi
+    swift build -c release
+    BIN_PATH="$(swift build -c release --show-bin-path)"
+    rm -rf "$APP_PATH"
+    mkdir -p "$APP_PATH/Contents/MacOS" "$APP_PATH/Contents/Resources"
+    cp -f "$BIN_PATH/AttendanceMac" "$APP_PATH/Contents/MacOS/AttendanceMac"
+    cp -f "$DIR/Sources/AttendanceMac/Resources/Info.plist" "$APP_PATH/Contents/Info.plist"
+    printf 'APPL????' > "$APP_PATH/Contents/PkgInfo"
+    if [ -f "$DIR/Sources/AttendanceMac/Resources/AppIcon.icns" ]; then
+        cp -f "$DIR/Sources/AttendanceMac/Resources/AppIcon.icns" "$APP_PATH/Contents/Resources/AppIcon.icns"
+    fi
+    codesign --force --deep --sign - "$APP_PATH" >/dev/null 2>&1 || true
 else
     echo "ℹ️ Using existing prebuilt AttendanceMac.app bundle..."
 fi

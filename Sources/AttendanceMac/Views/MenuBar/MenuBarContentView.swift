@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 
 public struct MenuBarContentView: View {
     @ObservedObject var viewModel: AttendanceViewModel
@@ -61,7 +62,7 @@ public struct MenuBarContentView: View {
                         .foregroundColor(.secondary)
                         .multilineTextAlignment(.center)
                     Button("Retry") {
-                        Task { await viewModel.refresh() }
+                        Task { await viewModel.refreshAll() }
                     }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.small)
@@ -84,33 +85,55 @@ public struct MenuBarContentView: View {
     @ViewBuilder
     private func headerBar(_ attendance: AttendanceResponse) -> some View {
         HStack(alignment: .center) {
-            HStack(spacing: 6) {
-                Text(viewModel.currentAccount?.displayName ?? attendance.displayName)
-                    .font(.system(size: 13, weight: .bold))
-                    .foregroundColor(.primary)
-                    .lineLimit(1)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(viewModel.currentAccount?.displayName ?? attendance.displayName)
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundColor(.primary)
+                        .lineLimit(1)
+                    
+                    if let roll = cleanRollNumber {
+                        Text(roll)
+                            .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                            .foregroundColor(.secondary)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(
+                                Capsule()
+                                    .fill(.ultraThinMaterial)
+                            )
+                            .overlay(
+                                Capsule()
+                                    .stroke(Color.white.opacity(0.12), lineWidth: 0.5)
+                            )
+                    }
+                }
                 
-                if let roll = cleanRollNumber {
-                    Text(roll)
-                        .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
-                        .foregroundColor(.secondary)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(
-                            Capsule()
-                                .fill(.ultraThinMaterial)
-                        )
-                        .overlay(
-                            Capsule()
-                                .stroke(Color.white.opacity(0.12), lineWidth: 0.5)
-                        )
+                HStack(spacing: 4) {
+                    Circle()
+                        .fill(viewModel.isRefreshing ? AttendanceColors.accent : AttendanceColors.safe)
+                        .frame(width: 5, height: 5)
+                    
+                    if viewModel.isRefreshing {
+                        Text("Refreshing all accounts...")
+                            .font(.system(size: 9.5, weight: .medium))
+                            .foregroundColor(.secondary)
+                    } else if let updated = viewModel.lastUpdated ?? viewModel.currentAccount?.lastUpdated {
+                        Text("Updated \(formatLastUpdated(updated))")
+                            .font(.system(size: 9.5, weight: .medium))
+                            .foregroundColor(.secondary)
+                    } else {
+                        Text("Updated just now")
+                            .font(.system(size: 9.5, weight: .medium))
+                            .foregroundColor(.secondary)
+                    }
                 }
             }
             
             Spacer()
             
             Button {
-                Task { await viewModel.refresh() }
+                Task { await viewModel.refreshAll() }
             } label: {
                 ZStack {
                     Circle()
@@ -127,11 +150,24 @@ public struct MenuBarContentView: View {
                 .frame(width: 22, height: 22)
             }
             .buttonStyle(.plain)
-            .help("Refresh attendance data")
+            .help("Refresh attendance for all accounts")
             .disabled(viewModel.isRefreshing)
         }
         .padding(.horizontal, 2)
         .padding(.top, 1)
+    }
+    
+    private func formatLastUpdated(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        if Calendar.current.isDateInToday(date) {
+            formatter.dateStyle = .none
+            formatter.timeStyle = .short
+        } else {
+            formatter.dateStyle = .short
+            formatter.timeStyle = .short
+            formatter.doesRelativeDateFormatting = true
+        }
+        return formatter.string(from: date)
     }
     
     // MARK: - 1. PRESENT ATTENDANCE (Liquid Glass Tile)
@@ -491,49 +527,23 @@ public struct MenuBarContentView: View {
             }
             .buttonStyle(.plain)
             
-            // Custom Liquid Glass Options Button (No weird caret or white circle!)
-            Menu {
-                if !viewModel.savedAccounts.isEmpty {
-                    Text("Switch Student Account")
-                    ForEach(viewModel.savedAccounts) { account in
-                        Button(account.displayName) {
-                            Task { await viewModel.switchAccount(to: account.studentId) }
-                        }
-                    }
-                    Divider()
-                }
+            // Custom Liquid Glass Options Button with native NSMenu for right-aligned attendance badges
+            ZStack {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(.ultraThinMaterial)
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.2), lineWidth: 0.75)
                 
-                Button("Refresh Attendance") {
-                    Task { await viewModel.refresh() }
-                }
-                
-                Button("Preferences & Settings...") {
-                    viewModel.activeTab = .settings
-                    onOpenDashboard()
-                }
-                
-                Divider()
-                
-                Button("Quit Attendance") {
-                    NSApplication.shared.terminate(nil)
-                }
-            } label: {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(.ultraThinMaterial)
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.2), lineWidth: 0.75)
-                    
-                    Image(systemName: "ellipsis")
-                        .font(.system(size: 12, weight: .bold))
-                        .foregroundColor(.primary.opacity(0.85))
-                }
-                .frame(width: 28, height: 28)
-                .shadow(color: Color.black.opacity(0.1), radius: 3, x: 0, y: 1)
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundColor(.primary.opacity(0.85))
             }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
             .frame(width: 28, height: 28)
+            .shadow(color: Color.black.opacity(0.1), radius: 3, x: 0, y: 1)
+            .overlay(
+                MenuBarOptionsButton(viewModel: viewModel, onOpenDashboard: onOpenDashboard)
+            )
+            .help("Account switcher & options")
         }
         .padding(.top, 2)
     }
@@ -592,5 +602,172 @@ private struct MenuBarLoginView: View {
             .disabled(viewModel.isLoading || viewModel.menuBarLoginStudentId.isEmpty || viewModel.menuBarLoginPassword.isEmpty)
         }
         .padding(14)
+    }
+}
+
+// MARK: - Native Options Menu Button (with right-aligned attendance badges)
+
+private struct MenuBarOptionsButton: NSViewRepresentable {
+    @ObservedObject var viewModel: AttendanceViewModel
+    var onOpenDashboard: () -> Void
+    
+    func makeCoordinator() -> Coordinator {
+        Coordinator(viewModel: viewModel, onOpenDashboard: onOpenDashboard)
+    }
+    
+    func makeNSView(context: Context) -> MenuTriggerNSView {
+        let view = MenuTriggerNSView()
+        view.onMouseDown = { [weak coordinator = context.coordinator, weak view] in
+            guard let coordinator = coordinator, let view = view else { return }
+            coordinator.showMenu(from: view)
+        }
+        return view
+    }
+    
+    func updateNSView(_ nsView: MenuTriggerNSView, context: Context) {
+        context.coordinator.viewModel = viewModel
+        context.coordinator.onOpenDashboard = onOpenDashboard
+    }
+    
+    final class MenuTriggerNSView: NSView {
+        var onMouseDown: (() -> Void)?
+        
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
+            true
+        }
+        
+        override func mouseDown(with event: NSEvent) {
+            onMouseDown?()
+        }
+    }
+    
+    @MainActor
+    final class Coordinator: NSObject {
+        var viewModel: AttendanceViewModel
+        var onOpenDashboard: () -> Void
+        
+        init(viewModel: AttendanceViewModel, onOpenDashboard: @escaping () -> Void) {
+            self.viewModel = viewModel
+            self.onOpenDashboard = onOpenDashboard
+        }
+        
+        func showMenu(from anchorView: NSView) {
+            let menu = NSMenu()
+            menu.autoenablesItems = false
+            
+            if !viewModel.savedAccounts.isEmpty {
+                if #available(macOS 14.0, *) {
+                    menu.addItem(NSMenuItem.sectionHeader(title: "Switch Student Account"))
+                } else {
+                    let header = NSMenuItem(title: "Switch Student Account", action: nil, keyEquivalent: "")
+                    header.isEnabled = false
+                    menu.addItem(header)
+                }
+                
+                for account in viewModel.savedAccounts {
+                    let item = NSMenuItem(
+                        title: account.displayName,
+                        action: #selector(selectAccount(_:)),
+                        keyEquivalent: ""
+                    )
+                    item.target = self
+                    item.representedObject = account.studentId
+                    item.state = (account.studentId == viewModel.currentAccount?.studentId) ? .on : .off
+                    
+                    let attendanceText: String
+                    if let pct = viewModel.attendancePercentage(for: account.studentId) {
+                        attendanceText = String(format: "%.1f%%", pct)
+                    } else if account.hasAuthError {
+                        attendanceText = "Auth Error"
+                    } else {
+                        attendanceText = "—"
+                    }
+                    
+                    if #available(macOS 14.0, *) {
+                        item.badge = NSMenuItemBadge(string: attendanceText)
+                    } else {
+                        let font = NSFont.menuFont(ofSize: 0)
+                        let nameWidth = (account.displayName as NSString).size(withAttributes: [.font: font]).width
+                        let pctWidth = (attendanceText as NSString).size(withAttributes: [.font: font]).width
+                        let tabLocation = max(200, nameWidth + pctWidth + 28)
+                        let paragraphStyle = NSMutableParagraphStyle()
+                        paragraphStyle.tabStops = [NSTextTab(textAlignment: .right, location: tabLocation)]
+                        
+                        let attributed = NSMutableAttributedString(
+                            string: "\(account.displayName)\t",
+                            attributes: [
+                                .font: font,
+                                .paragraphStyle: paragraphStyle
+                            ]
+                        )
+                        attributed.append(NSAttributedString(
+                            string: attendanceText,
+                            attributes: [
+                                .font: NSFont.monospacedDigitSystemFont(ofSize: font.pointSize, weight: .medium),
+                                .foregroundColor: NSColor.secondaryLabelColor,
+                                .paragraphStyle: paragraphStyle
+                            ]
+                        ))
+                        item.attributedTitle = attributed
+                    }
+                    
+                    menu.addItem(item)
+                }
+                
+                menu.addItem(.separator())
+            }
+            
+            let refreshItem = NSMenuItem(
+                title: "Refresh All Accounts",
+                action: #selector(refreshAllTapped),
+                keyEquivalent: ""
+            )
+            refreshItem.target = self
+            refreshItem.isEnabled = !viewModel.isRefreshing
+            menu.addItem(refreshItem)
+            
+            let prefsItem = NSMenuItem(
+                title: "Preferences & Settings...",
+                action: #selector(openPreferences),
+                keyEquivalent: ""
+            )
+            prefsItem.target = self
+            menu.addItem(prefsItem)
+            
+            menu.addItem(.separator())
+            
+            let quitItem = NSMenuItem(
+                title: "Quit Attendance",
+                action: #selector(quitApp),
+                keyEquivalent: ""
+            )
+            quitItem.target = self
+            menu.addItem(quitItem)
+            
+            let point = NSPoint(x: 0, y: anchorView.isFlipped ? anchorView.bounds.maxY + 4 : -4)
+            menu.popUp(positioning: nil, at: point, in: anchorView)
+        }
+        
+        @objc private func selectAccount(_ sender: NSMenuItem) {
+            guard let studentId = sender.representedObject as? String else { return }
+            Task { @MainActor in
+                await viewModel.switchAccount(to: studentId)
+            }
+        }
+        
+        @objc private func refreshAllTapped() {
+            Task { @MainActor in
+                await viewModel.refreshAll()
+            }
+        }
+        
+        @objc private func openPreferences() {
+            viewModel.activeTab = .settings
+            onOpenDashboard()
+        }
+        
+        @objc private func quitApp() {
+            NSApplication.shared.terminate(nil)
+        }
     }
 }
